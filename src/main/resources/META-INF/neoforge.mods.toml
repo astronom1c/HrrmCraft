@@ -1,0 +1,20 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+[[mods]]
+modId="hrrmcraft"
+version="0.1.1"
+displayName="HrrmCraft"
+description='''An autonomous village economy, one plank at a time.'''
+[[dependencies.hrrmcraft]]
+modId="neoforge"
+type="required"
+versionRange="[21.11.48,21.12)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.hrrmcraft]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.11]"
+ordering="NONE"
+side="BOTH"

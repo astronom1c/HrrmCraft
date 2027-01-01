@@ -1,0 +1,7 @@
+/.gradle/
+/build/
+/run/
+/checks/build/
+/checks/.gradle/
+/.compact-ir/
+/.idea/

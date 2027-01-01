@@ -1,0 +1,29 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.152'
+}
+version = '0.1.1'
+group = 'dev.hrrmcraft'
+base.archivesName = 'hrrmcraft'
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+repositories { mavenCentral() }
+neoForge {
+    version = '21.11.48'
+    runs {
+        client { client() }
+        server { server(); programArgument '--nogui' }
+        gameTestServer { type = 'gameTestServer'; systemProperty 'neoforge.enabledGameTestNamespaces', 'hrrmcraft' }
+    }
+    mods { hrrmcraft { sourceSet(sourceSets.main) } }
+}
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+}
+test { useJUnitPlatform() }
+if (project.hasProperty("qa")) {
+    sourceSets.main.java.srcDir('src/qa/java')
+    sourceSets.main.resources.srcDir('src/qa/resources')
+    base.archivesName = 'hrrmcraft-dev-only'
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
