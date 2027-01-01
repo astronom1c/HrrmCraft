@@ -86,6 +86,53 @@ public class CheckMod {
         builder.snapTo(plot.getX()-.5,plot.getY(),plot.getZ()+2.5);
         Work.furnish(l,t,b,builder);
         h.assertTrue(l.getBlockState(plot.offset(1,0,2)).is(Blocks.WHITE_BED),"no bed");
+        // Existing managed building renovation must preserve a player-protected floor tile.
+        BlockPos protectedFloor=plot.offset(1,-1,1);
+        d.state.protectedBlocks.add(protectedFloor.asLong());
+        t.change(WOOD,20);
+        for(int i=0;i<5;i++){t.nextFloor=0;VillageGuide.refloor(l,d,t);}
+        h.assertTrue(l.getBlockState(protectedFloor).is(Blocks.GRASS_BLOCK),"protected floor was overwritten");
+        h.assertTrue(l.getBlockState(plot.offset(2,-1,1)).is(Blocks.OAK_PLANKS),"old home was not renovated");
+        h.assertTrue(l.getBlockState(plot.offset(1,0,2)).is(Blocks.WHITE_BED),"renovation broke furniture");
+        d.state.protectedBlocks.remove(protectedFloor.asLong());
+
+        // New blueprint independently from legacy home and hall plans.
+        BlockPos hall=anchor.offset(17,0,1);
+        for(int x=-1;x<=9;x++)for(int z=-2;z<=7;z++){
+            l.setBlockAndUpdate(hall.offset(x,-1,z),Blocks.GRASS_BLOCK.defaultBlockState());
+            for(int y=0;y<12;y++)l.setBlockAndUpdate(hall.offset(x,y,z),Blocks.AIR.defaultBlockState());
+        }
+        h.assertTrue(Plans.valid(l,d,hall,9,2),"new hall plot invalid");
+        t.site=Plans.newSite(hall.asLong(),2,0);var newPlan=Plans.get(t.site);
+        h.assertTrue(t.site.planVersion==4&&newPlan.pieces().stream().anyMatch(a->a.offset().getY()==-1),"new hall plan missing");
+        h.assertTrue(newPlan.pieces().stream().anyMatch(a->a.block()==Blocks.SPRUCE_STAIRS&&a.state().getValue(StairBlock.FACING)==Direction.EAST),"new hall roof not oriented");
+        t.change(WOOD,newPlan.total());
+        for(int k=0;k<newPlan.pieces().size();k++){
+            var piece=newPlan.pieces().get(k);
+            if(t.site.cargo<piece.cost()){
+                builder.snapTo(anchor.getX()+1.5,anchor.getY(),anchor.getZ()+.5);Plans.place(l,d,t,b,builder);
+            }
+            int x=piece.offset().getX(),z=piece.offset().getZ();
+            BlockPos edge=Plans.edge(hall,newPlan,x,z);
+            builder.snapTo(edge.getX()+.5,edge.getY(),edge.getZ()+.5);
+            h.assertTrue(Plans.place(l,d,t,b,builder),"hall piece "+k+" "+t.reason+" "+b.task);
+        }
+        h.assertTrue(t.site==null&&t.buildings.size()==2,"hall handover failed");
+        h.assertTrue(l.getBlockState(hall.offset(4,-1,2)).is(Blocks.POLISHED_ANDESITE)&&l.getBlockState(hall.offset(2,-1,2)).is(Blocks.STONE_BRICKS),"hall floor missing");
+        h.assertTrue(l.getBlockState(hall.offset(4,0,0)).isAir()&&l.getBlockState(hall.offset(4,1,0)).isAir(),"hall entrance blocked");
+        // Check every gable window and an existing v3 hall migration.
+        for(int z:new int[]{1,5})for(int y=4;y<=6;y++)h.assertTrue(l.getBlockState(hall.offset(4,y,z)).is(Blocks.GLASS),"new gable window missing");
+        Site completed=t.buildings.getLast();completed.planVersion=3;
+        for(int z:new int[]{1,5})for(int y=4;y<=6;y++)l.setBlockAndUpdate(hall.offset(4,y,z),Blocks.AIR.defaultBlockState());
+        BlockPos protectedGlass=hall.offset(4,5,1);
+        l.setBlockAndUpdate(protectedGlass,Blocks.STONE_BRICKS.defaultBlockState());d.state.protectedBlocks.add(protectedGlass.asLong());
+        VillageGuide.glaze(l,d,completed);
+        h.assertTrue(completed.glazed&&l.getBlockState(protectedGlass).is(Blocks.STONE_BRICKS),"old hall update damaged protected block");
+        for(int z:new int[]{1,5})for(int y=4;y<=6;y++)if(!hall.offset(4,y,z).equals(protectedGlass))h.assertTrue(l.getBlockState(hall.offset(4,y,z)).is(Blocks.GLASS),"old gable window missing");
+        Town neighbor=new Town();neighbor.name="Map neighbor";neighbor.bell=anchor.offset(48,0,0).asLong();d.state.towns.add(neighbor);
+        var zones=Territory.zones(d,t);String ownName=t.name;h.assertTrue(zones.stream().anyMatch(z->z.town().equals(ownName))&&zones.stream().anyMatch(z->z.town().equals(neighbor.name)),"territories missing");
+        h.assertTrue(zones.stream().map(z->z.chunkX()+":"+z.chunkZ()).distinct().count()==zones.size(),"overlapping ownership");
+        System.out.println("HALL V4 QA passed; "+newPlan.pieces().size()+" blocks, "+zones.size()+" territory chunks");
         h.succeed();
     }
 }

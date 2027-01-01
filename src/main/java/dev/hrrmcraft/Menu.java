@@ -32,10 +32,15 @@ final class Menu {
     }
     record Line(String k,List<String> args){}
     record Pin(int x,int z,int type){}
-    record View(String token,String page,String town,int actor,List<Line> lines,List<String> actions,List<Pin> pins){}
+    record Zone(int chunkX,int chunkZ,String town,int color){}
+    record View(String token,String page,String town,int actor,List<Line> lines,List<String> actions,List<Pin> pins,int mapX,int mapZ,List<Zone> zones){}
     record Link(Town town,String actor,BlockPos origin,long until,View view,int price,int index){}
+    static boolean admin(ServerPlayer player){
+        var s=player.level().getServer();
+        return s.isSingleplayerOwner(player.nameAndId())||s.getPlayerList().isOp(player.nameAndId());
+    }
     static void register(RegisterPayloadHandlersEvent e){
-        e.registrar("1").playBidirectional(Page.TYPE,Page.CODEC,(message,context)->{
+        e.registrar("2").playBidirectional(Page.TYPE,Page.CODEC,(message,context)->{
             if(context.player() instanceof ServerPlayer player)select(player,message.data());
         });
     }
@@ -59,6 +64,7 @@ final class Menu {
             case "talk","chat","bio" -> {
                 if(p==null)return;
                 line(lines,"person",p.name,"@job."+p.job.ordinal(),"@mood."+p.mood);
+                line(lines,"gender","@sex."+p.genderKey());
                 line(lines,"action","@task."+p.task,p.skill(),g.rep);
                 if(page.equals("bio")){
                     Pet pet=t.petOf(actor);
@@ -73,12 +79,43 @@ final class Menu {
             }
             case "hall" -> {
                 line(lines,"pop","@tier."+t.tier(),t.folk.size(),t.buildings.size());
-                line(lines,"cash",t.title(t.mayor),t.treasury,t.tax*10);
-                line(lines,"stores",t.qty(WOOD),t.qty(WHEAT),t.qty(BREAD),t.qty(WOOL));
+                line(lines,"mayorstat",t.title(t.mayor));line(lines,"treasurystat",t.treasury,t.tax*10);
+                line(lines,"reputation",g.rep);
+                line(lines,VillageGuide.hall(t).isPresent()?"hallloc":"hallloc.temp",Plans.coords(VillageGuide.center(t)));
+
                 line(lines,"progress",t.site==null?"—":"@type."+t.site.type,t.site==null?0:t.site.step,t.site==null?0:Plans.get(t.site).pieces().size(),"@task."+t.reason);
-                line(lines,"cats",t.pets.size(),Settings.CATS.get(),t.qty(FISH));
+
                 if(Settings.DEBUG.get())line(lines,"debug",t.paths,t.failures,t.site==null?0:t.site.cargo);
-                actions.addAll(List.of("vote","laws","map","build","neighbors","news"));
+                actions.addAll(List.of("people","map","help","warehouse","government","bank"));
+            }
+            case "warehouse" -> {
+                for(Good good:Good.values())line(lines,"stock."+good.ordinal(),t.qty(good));line(lines,"cats",t.pets.size(),Settings.CATS.get(),t.qty(FISH));
+                actions.addAll(List.of("market","help","bank","hall"));
+            }
+            case "bank" -> {
+                line(lines,"bankbalance",g.wallet);
+                line(lines,"coin.copper",1);
+                line(lines,"coin.gold",10);
+                line(lines,"coin.diamond",100);
+                line(lines,"bankguide");
+                actions.addAll(List.of("withdraw1","withdraw10","withdraw100","deposit","market","hall"));
+            }
+            case "government" -> {
+                line(lines,"ruler",t.title(t.mayor),Math.max(0,t.term-t.day));
+                line(lines,"team",String.join(", ",t.council.stream().map(t::title).toList()));
+                line(lines,"cash",t.title(t.mayor),t.treasury,t.tax*10);
+                actions.addAll(List.of("vote","laws","build","neighbors","news","hall"));
+            }
+            case "people" -> {
+                var entries=new ArrayList<>(t.folk.entrySet());
+                if(entries.isEmpty())return;
+                var entry=entries.get(Math.floorMod(index,entries.size()));Person resident=entry.getValue();
+                line(lines,"person",resident.name,"@job."+resident.job.ordinal(),"@mood."+resident.mood);
+                line(lines,"gender","@sex."+resident.genderKey());
+                line(lines,"role",entry.getKey().equals(t.mayor)?"@role.mayor":"@role.resident","@task."+resident.task);
+                String location=player.level().getEntity(UUID.fromString(entry.getKey())) instanceof Villager v?Plans.coords(v.blockPosition()):"@notloaded";
+                line(lines,"location",location,Math.floorMod(index,entries.size())+1,entries.size());
+                actions.addAll(List.of("prev","next","locateresident","map","hall"));
             }
             case "vote" -> {
                 var candidates=new ArrayList<>(t.folk.keySet());
@@ -99,7 +136,7 @@ final class Menu {
             }
             case "build" -> {
                 int i=Math.floorMod(index,Plans.IDS.length);
-                line(lines,"project","@type."+i,Plans.get(new Site(0,i,t.style)).total());
+                line(lines,"project","@type."+i,Plans.get(Plans.newSite(0,i,t.style)).total());
                 if(t.site!=null)line(lines,"site","@type."+t.site.type,Plans.coords(BlockPos.of(t.site.pos)),t.site.step,Plans.get(t.site).pieces().size());
                 line(lines,"queue",t.order<0?"—":"@type."+t.order,"@task."+t.reason);
                 actions.addAll(List.of("prev","next","help","hall","map"));
@@ -114,12 +151,15 @@ final class Menu {
             }
             case "map" -> {
                 var c=BlockPos.of(t.bell);line(lines,"center",Plans.coords(c));
+                line(lines,VillageGuide.hall(t).isPresent()?"hallloc":"hallloc.temp",Plans.coords(VillageGuide.center(t)));
+                if(!t.mayor.isBlank()&&player.level().getEntity(UUID.fromString(t.mayor)) instanceof Villager mayor){BlockPos m=mayor.blockPosition();pins.add(new Pin(m.getX()-c.getX(),m.getZ()-c.getZ(),-2));line(lines,"mayorloc",t.title(t.mayor),Plans.coords(m));}
                 var sites=new ArrayList<>(t.buildings);if(t.site!=null)sites.add(t.site);
                 for(var s:sites){
                     BlockPos a=BlockPos.of(s.pos);pins.add(new Pin(a.getX()-c.getX(),a.getZ()-c.getZ(),s.type));
                 }
+                for(String id:t.folk.keySet())if(!id.equals(t.mayor)&&player.level().getEntity(UUID.fromString(id)) instanceof Villager resident){BlockPos m=resident.blockPosition();pins.add(new Pin(m.getX()-c.getX(),m.getZ()-c.getZ(),-3));}
                 if(!sites.isEmpty()){var s=sites.get(Math.floorMod(index,sites.size()));line(lines,"selected","@type."+s.type,Plans.coords(BlockPos.of(s.pos)));}
-                actions.addAll(List.of("prev","next","hall","build"));
+                line(lines,"maplegend");actions.addAll(List.of("prev","next","locatehall","locatemayor","hall","build"));
             }
             case "neighbors" -> {
                 var list=d.state.towns.stream().filter(o->t.relations.containsKey(o.id)).toList();
@@ -134,10 +174,10 @@ final class Menu {
             }
             case "help","market" -> {
                 line(lines,"purse",g.wallet,g.rep,price);
-                if(g.quest<0)line(lines,"request",t.qty(WOOD)<32?"@timber":"@grain");
-                else line(lines,"delivery","@good."+g.quest,g.delivered,t.title(g.patron));
+                if(g.quest<0){var offer=t.offer(actor.isEmpty()?t.mayor:actor);line(lines,"offer","@good."+offer.good().ordinal(),offer.need(),offer.reward());}
+                else line(lines,"delivery","@good."+g.quest,g.delivered,g.questNeed,t.title(g.patron),g.questReward);
                 line(lines,g.shop?"stall":"shopcost");
-                actions.addAll(page.equals("help")?List.of("quest","give","sell","market","guide",back):List.of("give","sell","buy","bargain","shop",back));
+                actions.addAll(page.equals("help")?List.of("quest","give","sell","market","guide",back):List.of("give","sell","buy","bargain","shop","bank",back));
             }
             default -> {
                 line(lines,"guide."+Math.floorMod(index,6));
@@ -145,7 +185,15 @@ final class Menu {
             }
         }
         int entity=player.level().getEntity(actor.isEmpty()?player.getUUID():UUID.fromString(actor)) instanceof Villager v?v.getId():-1;
-        View view=new View(UUID.randomUUID().toString(),page,t.name,entity,lines,actions,pins);
+        if(Dialogue.ru(player))lines=lines.stream().map(row->new Line(row.k(),row.args().stream().map(a->a.startsWith("@")?a:Names.local(a,true)).toList())).toList();
+        BlockPos center=BlockPos.of(t.bell);List<Zone> zones=page.equals("map")?Territory.zones(d,t):List.of();
+        if(page.equals("map")){
+            var expanded=new ArrayList<>(lines);var seen=new LinkedHashMap<String,Zone>();var counts=new HashMap<String,Integer>();
+            for(Zone z:zones){seen.putIfAbsent(z.town(),z);counts.merge(z.town(),1,Integer::sum);}
+            for(Zone z:seen.values())line(expanded,"territoryrow",z.town(),counts.get(z.town()),z.color());
+            lines=expanded;
+        }
+        View view=new View(UUID.randomUUID().toString(),page,t.name,entity,lines,actions,pins,center.getX(),center.getZ(),zones);
         d.links.put(player.getUUID(),new Link(t,actor,at,player.level().getGameTime()+1200,view,price,index));d.setDirty();
         PacketDistributor.sendToPlayer(player,new Page(Ledger.JSON.toJson(view)));
     }
@@ -161,12 +209,18 @@ final class Menu {
         if(link.actor.isEmpty()){
             if(!l.hasChunkAt(link.origin)||player.blockPosition().distSqr(link.origin)>36)return;
             BlockState b=l.getBlockState(link.origin);
-            if(!b.is(Blocks.BELL)&&!b.is(HrrmCraft.BOARD.get()))return;
+            if(!b.is(Blocks.BELL)&&!b.is(HrrmCraft.BOARD.get())&&!b.is(HrrmCraft.MAP_BOARD.get()))return;
         }else if(!(l.getEntity(UUID.fromString(link.actor)) instanceof Villager v)||!v.isAlive()||v.distanceToSqr(player)>36||!t.folk.containsKey(link.actor))return;
         Visitor g=t.guests.get(uid);if(g==null)return;
         String page=link.view.page,hint="";int i=link.index;
         boolean leader=uid.equals(t.mayor);
         switch(action){
+            case "locatehall" -> {Dialogue.waypoint(player,t,"");return;}
+            case "locatemayor" -> {if(!t.mayor.isBlank()){Dialogue.waypoint(player,t,t.mayor);return;}else hint="notloaded";}
+            case "locateresident" -> {
+                var people=new ArrayList<>(t.folk.keySet());
+                if(!people.isEmpty()){Dialogue.waypoint(player,t,people.get(Math.floorMod(i,people.size())));return;}
+            }
             case "prev" -> i--;
             case "next" -> i++;
             case "chat" -> {page="chat";i=Math.floorMod(i+1,6);if(g.last<t.day){g.rep=Math.min(100,g.rep+1);g.last=t.day;}}
@@ -174,13 +228,21 @@ final class Menu {
             case "give","sell" -> {
                 ItemStack stack=player.getMainHandItem();
                 Good good=stack.is(ItemTags.PLANKS)?WOOD:stack.is(Items.WHEAT)?WHEAT:stack.is(Items.WHITE_WOOL)?WOOL:stack.is(Items.BREAD)?BREAD:stack.is(Items.IRON_INGOT)?IRON:(stack.is(Items.COD)||stack.is(Items.SALMON))?FISH:null;
-                boolean last=good!=null&&g.quest==good.ordinal()&&g.delivered==2;
-                if(player.isCreative()||stack.getCount()<1||!t.supply(g,good,action.equals("give")))hint="fail";
-                else{
-                    stack.shrink(1);hint=last?"complete":"thanks";
-                    if(g.rep%10==0)t.note("supply",g.name);
+                boolean requested=good!=null&&g.quest==good.ordinal();
+                int count=requested&&action.equals("give")?Math.min(stack.getCount(),g.questNeed-g.delivered):1;
+                int done=0;
+                if(!player.isCreative()&&!stack.isEmpty())for(int n=0;n<count;n++){
+                    if(!t.supply(g,good,action.equals("give")))break;
+                    stack.shrink(1);done++;
                 }
+                hint=done==0?"fail":requested&&g.quest<0?"complete":"thanks";
+                if(done>0&&g.rep%10==0)t.note("supply",g.name);
             }
+            case "withdraw1","withdraw10","withdraw100" -> {
+                int amount=Integer.parseInt(action.substring(8));
+                hint=Bank.withdraw(player,g,amount)?"bankwithdrawn":"bankfail";
+            }
+            case "deposit" -> {hint=Bank.deposit(player,g)?"bankdeposited":"bankfail";}
             case "buy" -> {
                 ItemStack loaf=new ItemStack(Items.BREAD);
                 if(g.wallet<link.price||link.price!=Math.max(1,t.price(BREAD)-(g.deal==t.day?1:0))||t.qty(BREAD)<1||player.isCreative()||!player.getInventory().add(loaf))hint="fail";
@@ -209,7 +271,11 @@ final class Menu {
             }
             default -> {page=action;i=0;}
         }
-        if(Settings.AUDIO.get()&&!hint.isEmpty())l.playSound(null,player.blockPosition(),hint.equals("fail")||hint.equals("refused")?SoundEvents.VILLAGER_NO:SoundEvents.VILLAGER_YES,net.minecraft.sounds.SoundSource.NEUTRAL,.6f,1);
+        if(Settings.AUDIO.get()&&!hint.isEmpty()){
+            var sound=hint.equals("fail")||hint.equals("refused")||hint.equals("bankfail")?SoundEvents.VILLAGER_NO:
+                hint.startsWith("bank")?SoundEvents.ITEM_PICKUP:action.equals("buy")||action.equals("sell")?SoundEvents.VILLAGER_TRADE:SoundEvents.VILLAGER_YES;
+            l.playSound(null,player.blockPosition(),sound,net.minecraft.sounds.SoundSource.NEUTRAL,.6f,1);
+        }
         show(player,t,link.actor,link.origin,page,hint,i);
     }
 }

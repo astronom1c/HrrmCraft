@@ -4,16 +4,23 @@ import java.util.*;
 
 final class Town {
     enum Job { LOGGER, BUILDER, FARMER, BAKER, GARDENER, GUARD, MEDIC, COURIER, MERCHANT, TEACHER, COOK, FISHER, MINER, SMITH, RANCHER, ARCHITECT, CLERK, BANKER, POSTMAN }
+    enum Sex { MALE, FEMALE }
+    static final Set<String> FEMALE_NAMES=Set.of("Nora","Marta","Alva","Dora","Ada","Lina","Kira","Sima","Mira","Ida");
+    static Sex sexForName(String name){return name!=null&&FEMALE_NAMES.contains(name.split(" ",2)[0])?Sex.FEMALE:Sex.MALE;}
     enum Good { WOOD, WHEAT, BREAD, WOOL, IRON, FISH, MEAL, TOOL }
     static class Person {
         String name,task="idle",friend="";
         Job job;
+        Sex sex; // null in legacy saves; canonical name supplies a stable migration
+        Sex gender(){return sex==null?sexForName(name):sex;}
+        String genderKey(){return gender()==Sex.FEMALE?"female":"male";}
         int mood, wallet, xp, hunger, tired, ties, timber;
         int shifts;
         long work, met;
         long target,station;
         transient int attempts,stalls;
-        transient long stuckUntil;
+        transient long stuckUntil,converseUntil,nextMove,lastProgress;
+        transient long lastPosition;
         int skill(){return Math.min(5,1+xp/20);}
     }
     // The catalog contains references only. The animals themselves live in vanilla chunks.
@@ -52,9 +59,20 @@ final class Town {
         pet.lastMeal=now;
         return true;
     }
+    record Memory(String question,String answer){}
+    record Offer(Good good,int need,int reward){}
     static class Visitor {
         int rep, wallet;
-        int delivered,quest=-1;
+        int delivered,quest=-1,questNeed=3,questReward=4;
+        transient long chatNext,chatWindow;
+        transient int chatCount;
+        Map<String,List<Memory>> dialogue=new LinkedHashMap<>();
+        void remember(String npc,String question,String answer){
+            if(dialogue==null)dialogue=new LinkedHashMap<>();
+            if(!dialogue.containsKey(npc)&&dialogue.size()>=12)dialogue.remove(dialogue.keySet().iterator().next());
+            var list=dialogue.computeIfAbsent(npc,k->new ArrayList<>());
+            list.add(new Memory(question,answer));while(list.size()>3)list.removeFirst();
+        }
         long questDay=-1;
         long welcome=-1;
         String patron="";
@@ -64,9 +82,10 @@ final class Town {
     }
     static class Site {
         long pos;
-        int type,step,cargo,style,obstructions;
+        int type,step,cargo,style,obstructions,planVersion;
         String worker="";
-        boolean furnished;
+        boolean furnished,signed,glazed;
+        int floorStep;
         Site(long pos,int type,int style){this.pos=pos;this.type=type;this.style=style;}
     }
     record News(long day,String key,String detail){}
@@ -83,7 +102,8 @@ final class Town {
     int[] stock=new int[Good.values().length];
     long farm,tree,mine,water,flower;
     int inspected;
-    transient long checkAt;
+    transient long checkAt,nextSign,nextMapStand,nextFloor;
+    boolean mapStandBuilt;
     transient long paths, failures, nextPath,effort;
     transient int slice;
     static String[] names={"Ari","Nora","Bruno","Luka","Marta","Finn","Alva","Boris","Vito","Dora","Pip","Milo","Ada","Gleb","Lina","Otto","Kira","Tim","Sima","Nils","Mira","Lars","Ida","Kai"};
@@ -94,7 +114,7 @@ final class Town {
         for(Person other:folk.values())used.add(other.name);
         int h=Math.floorMod(key.hashCode(),names.length);
         do{p.name=names[(h+n)%names.length]+(n<names.length?"":" "+(n/names.length+1));n++;}while(used.contains(p.name));
-        p.mood=h%4;
+        p.sex=sexForName(p.name);p.mood=h%4;
         p.job=vacancy();
         folk.put(key,p);
         note("arrive",p.name);
@@ -166,9 +186,29 @@ final class Town {
         if(key.equals(mayor))mayor="";
         council.remove(key);note("lost",p.name);
     }
+    Offer offer(String source){
+        Person p=folk.get(source);
+        Good good=qty(Good.WOOD)<32?Good.WOOD:qty(Good.WOOL)<3?Good.WOOL:Good.WHEAT;
+        if(p==null)return new Offer(good,3,4);
+        Good role=switch(p.job){
+            case BUILDER,LOGGER,ARCHITECT -> Good.WOOD;
+            case FARMER,BAKER,GARDENER -> Good.WHEAT;
+            case RANCHER -> Good.WOOL;
+            case COOK,FISHER -> Good.FISH;
+            case SMITH,MINER -> Good.IRON;
+            case MEDIC,GUARD -> Good.BREAD;
+            default -> good;
+        };
+        int target=switch(role){case WOOD->48;case WHEAT->18;case BREAD->10;case WOOL->9;case FISH->Math.max(4,pets.size()*2);case IRON->8;default->8;};
+        if(qty(role)>=target)role=good;
+        int need=switch(role){case WOOD->6;case WHEAT->5;case BREAD,IRON->3;case WOOL,FISH->4;default->3;};
+        int reward=need+(role==Good.IRON?4:2);
+        return new Offer(role,need,reward);
+    }
     boolean contract(Visitor g,String source){
         if(g.questDay==day||g.quest>=0)return false;
-        g.quest=(qty(Good.WOOD)<32?Good.WOOD:qty(Good.WOOL)<3?Good.WOOL:Good.WHEAT).ordinal();
+        var offer=offer(source);if(treasury<offer.reward())return false;
+        g.quest=offer.good().ordinal();g.questNeed=offer.need();g.questReward=offer.reward();
         g.questDay=day;g.patron=source;g.delivered=0;
         return true;
     }
@@ -177,11 +217,11 @@ final class Town {
         boolean requested=g.quest==good.ordinal();
         int pay=gift?0:Math.max(1,price(good)/2+(g.shop?1:0));
         if(good==Good.BREAD&&!gift)pay=Math.min(pay,Math.max(1,price(good)-2));
-        int bonus=requested&&g.delivered==2?4:0;
+        int bonus=requested&&g.delivered+1>=Math.max(1,g.questNeed)?g.questReward:0;
         if(treasury<pay+bonus||!change(good,1))return false;
         treasury-=pay+bonus;g.wallet+=pay+bonus;
         g.rep=Math.min(100,g.rep+(gift?2:1)+bonus);
-        if(requested&&++g.delivered==3){
+        if(requested&&++g.delivered>=Math.max(1,g.questNeed)){
             g.quest=-1;note("contract",g.name);g.delivered=0;
         }
         return true;

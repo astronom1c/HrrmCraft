@@ -66,6 +66,13 @@ class TownTest {
         assertEquals(160,worker.wallet+poor.wallet+t.treasury);
         t.tax=0;t.day++;t.maintainReserve();assertEquals(28,t.treasury);
     }
+    @Test void genderStableForNewAndLegacyResidents(){
+        Town.Person old=new Town.Person();old.name="Marta 2";assertEquals(Town.Sex.FEMALE,old.gender());
+        old.name="Bruno";assertEquals(Town.Sex.MALE,old.gender());
+        Town t=new Town();for(int k=0;k<60;k++){var resident=t.hire("person"+k);assertNotNull(resident.sex);assertEquals(Town.sexForName(resident.name),resident.gender());}
+        assertTrue(t.folk.values().stream().anyMatch(p->p.gender()==Town.Sex.FEMALE));
+        assertTrue(t.folk.values().stream().anyMatch(p->p.gender()==Town.Sex.MALE));
+    }
     @Test void population(){
         for(int n:new int[]{50,100,250}){
             Town t=new Town();t.change(BREAD,2000);

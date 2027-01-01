@@ -18,5 +18,8 @@ final class Settings {
         AUDIO=B.define("sounds",true), FX=B.define("particles",true),
         NOTIFY=B.define("notifications",true),BUILDING=B.define("allowConstruction",true),
         HARVEST=B.define("allowHarvest",true);
+    // Only the local, loopback model. No paid or external service.
+    static final ModConfigSpec.ConfigValue<String> LOCAL_ENDPOINT=B.define("localDialogueEndpoint","http://127.0.0.1:11434/v1/chat/completions"),
+        LOCAL_MODEL=B.define("localDialogueModel","qwen2.5:1.5b");
     static final ModConfigSpec SPEC=B.build();
 }

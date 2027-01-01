@@ -30,14 +30,15 @@ final class Work {
         p.task=task;
         if(!l.hasChunkAt(dest)){p.task="unloaded";return false;}
         long now=l.getGameTime();
-        if(p.target!=dest.asLong()){p.target=dest.asLong();p.attempts=0;}
+        if(p.target!=dest.asLong()){p.target=dest.asLong();p.attempts=0;p.nextMove=0;p.lastProgress=now;p.lastPosition=v.blockPosition().asLong();}
         if(v.blockPosition().distSqr(dest)<=reach*reach){
             p.attempts=0;p.stalls=0;p.station=p.target;v.getLookControl().setLookAt(dest.getX()+.5,dest.getY()+.5,dest.getZ()+.5);
             return true;
         }
-        if(now<t.nextPath)return false;
-        t.nextPath=now+4;
-        if(++p.attempts>40){
+        if(v.blockPosition().asLong()!=p.lastPosition){p.lastPosition=v.blockPosition().asLong();p.lastProgress=now;p.attempts=0;}
+        if(now<t.nextPath||now<p.nextMove)return false;
+        t.nextPath=now+6;p.nextMove=now+45;
+        if(++p.attempts>8&&now-p.lastProgress>220){
             p.task="blocked";t.failures++;p.attempts=0;
             if(t.tree==p.target)t.tree=0;
             if(t.farm==p.target)t.farm=0;
@@ -64,7 +65,7 @@ final class Work {
         }
         t.paths++;
         v.getBrain().setMemoryWithExpiry(MemoryModuleType.WALK_TARGET,new WalkTarget(dest,.65f,Math.max(1,reach-1)),80);
-        if(v.getNavigation().isDone()&&p.attempts%3==0)v.getNavigation().moveTo(dest.getX()+.5,dest.getY(),dest.getZ()+.5,.65);
+        if(v.getNavigation().isDone()||now-p.lastProgress>100)v.getNavigation().moveTo(dest.getX()+.5,dest.getY(),dest.getZ()+.5,.65);
         return false;
     }
     static void scan(ServerLevel l,Ledger d,Town t){
@@ -161,7 +162,7 @@ final class Work {
             case LOGGER: return timber(l,d,t,p,v);
             case BUILDER: if(furnish(l,t,p,v))return false; return Plans.place(l,d,t,p,v);
             case FARMER: if(t.farm!=0)return harvest(l,t,p,v);
-                if(t.qty(WHEAT)>=3&&!has(t,Job.BAKER))return bake(l,t,p,v,c);
+                if(t.qty(WHEAT)>=3&&!has(t,Job.BAKER))return bake(l,t,p,v,station(t,p.job));
                 return shear(l,t,p,v);
             case GARDENER: if(t.farm!=0)return harvest(l,t,p,v);
                 if(t.flower!=0&&t.qty(WHEAT)>=9&&Settings.HARVEST.get()){
@@ -175,11 +176,11 @@ final class Work {
                     }
                 }
                 return false;
-            case BAKER: return bake(l,t,p,v,c);
+            case BAKER: return bake(l,t,p,v,station(t,p.job));
             case RANCHER: return shear(l,t,p,v);
             case GUARD:
                 var threats=l.getEntitiesOfClass(Monster.class,new AABB(c).inflate(20,6,20),m->m.isAlive()&&m.getTarget() instanceof Villager);
-                if(threats.isEmpty()){go(l,t,p,v,c,"guard",4);return false;}
+                if(threats.isEmpty()){int sector=Math.floorMod((int)(l.getGameTime()/240),4);BlockPos edge=c.relative(new Direction[]{Direction.NORTH,Direction.EAST,Direction.SOUTH,Direction.WEST}[sector],12);if(l.hasChunkAt(edge))go(l,t,p,v,l.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,edge),"guard",3);return false;}
                 Monster m=threats.getFirst();
                 return go(l,t,p,v,m.blockPosition(),"guard",3)&&v.hasLineOfSight(m)&&m.hurtServer(l,l.damageSources().mobAttack(v),3);
             case MEDIC:
@@ -204,6 +205,39 @@ final class Work {
             default:return civic(l,d,t,p,v,c);
         }
     }
+    // Real workplaces when the village has built them; a bell is only the temporary office.
+    static BlockPos station(Town t,Job role){
+        int kind=switch(role){
+            case BAKER,COOK -> 9;
+            case FARMER,GARDENER -> 5;
+            case MERCHANT -> 3;
+            case SMITH -> 7;
+            case RANCHER -> 8;
+            case TEACHER -> 11;
+            case MEDIC -> 12;
+            case POSTMAN,COURIER -> 13;
+            case ARCHITECT,CLERK,BANKER -> 2;
+            case GUARD -> 20;
+            case MINER -> 8;
+            default -> 4;
+        };
+        return t.buildings.stream().filter(s->s.type==kind).findFirst()
+            .map(s->BlockPos.of(s.pos).offset(Plans.get(s).width()/2,0,-1)).orElse(BlockPos.of(t.bell));
+    }
+    static void leisure(ServerLevel l,Town t,String key,Person p,Villager v,long now){
+        if(p.converseUntil>now||p.work>now||v.isTrading()||v.isSleeping()||v.isNoAi())return;
+        if(v.getBrain().isActive(Activity.PANIC)||v.getBrain().isActive(Activity.RAID)||v.getBrain().isActive(Activity.HIDE))return;
+        p.work=now+100;
+        if(t.mayor.equals(key)&&VillageGuide.hall(t).isPresent()){
+            go(l,t,p,v,VillageGuide.center(t),"meeting",3);return;
+        }
+        if(!p.friend.isBlank()){
+            try{if(l.getEntity(UUID.fromString(p.friend)) instanceof Villager f&&f.isAlive()&&f.distanceToSqr(v)<144){
+                go(l,t,p,v,f.blockPosition(),"social",3);return;
+            }}catch(IllegalArgumentException ignored){}
+        }
+        go(l,t,p,v,BlockPos.of(t.bell),"social",4);
+    }
     static boolean has(Town t,Job job){return t.folk.values().stream().anyMatch(a->a.job==job);}
     static boolean bake(ServerLevel l,Town t,Person p,Villager v,BlockPos c){
         if(t.qty(WHEAT)<3){p.task="field";return false;}
@@ -226,7 +260,7 @@ final class Work {
             if(p.timber>0)return timber(l,d,t,p,v);
             return shear(l,t,p,v);
         }
-        if(!go(l,t,p,v,c,"desk",3))return false;
+        if(!go(l,t,p,v,station(t,p.job),"desk",3))return false;
         switch(p.job){
             case SMITH:
                 if(t.qty(WOOD)>0&&t.craft(IRON,2,TOOL,1)){t.change(WOOD,-1);return true;}break;
@@ -258,11 +292,18 @@ final class Work {
     }
     static void act(ServerLevel l,Ledger d,Town t,String key,Person p,long now){
         if(now<p.work||!(l.getEntity(UUID.fromString(key)) instanceof Villager v)||!v.isAlive()||v.isBaby())return;
+        if(now<p.converseUntil){p.task="talking";return;}
         if(v.isTrading()||v.isSleeping()||v.isPassenger()||v.isNoAi()){p.task="rest";return;}
         var brain=v.getBrain();
         if(brain.isActive(Activity.PANIC)||brain.isActive(Activity.RAID)||brain.isActive(Activity.HIDE)){p.task="danger";return;}
         if(!EventHooks.canEntityGrief(l,v)){p.task="protected";return;}
         p.task="idle";
+        if(p.hunger>=6&&(t.qty(BREAD)>0||t.qty(MEAL)>0)){
+            if(go(l,t,p,v,station(t,Job.BAKER),"eat",3)){
+                int before=p.hunger;t.meal(p);if(p.hunger>=6&&t.change(MEAL,-1))p.hunger=0;
+                if(p.hunger<before){p.work=now+80;p.task="eat";return;}
+            }else {p.work=now+40;return;}
+        }
         long delay=p.job==Job.BUILDER?Settings.BUILD.get():60+p.mood*7;
         p.work=now+Math.max(5,(delay*100/Settings.SPEED.get())*(p.hunger>=8?2:1));
         if(p.tired>=15){p.tired=0;p.task="rest";p.work+=140;return;}
@@ -274,6 +315,21 @@ final class Work {
             if(t.qty(TOOL)>0&&p.xp%20==0){t.change(TOOL,-1);p.work=now+10;}
             int shift=p.job==Job.BUILDER?12:p.job==Job.LOGGER?2:3;
             t.reward(p,p.shifts++%shift==0?Settings.WAGE.get():0);v.swing(InteractionHand.MAIN_HAND);
+            if(Settings.AUDIO.get()){
+                var sound=switch(p.job){
+                    case LOGGER->net.minecraft.sounds.SoundEvents.WOOD_BREAK;
+                    case BUILDER->net.minecraft.sounds.SoundEvents.WOOD_PLACE;
+                    case FARMER,GARDENER->net.minecraft.sounds.SoundEvents.VILLAGER_WORK_FARMER;
+                    case FISHER->net.minecraft.sounds.SoundEvents.VILLAGER_WORK_FISHERMAN;
+                    case SMITH,MINER->net.minecraft.sounds.SoundEvents.VILLAGER_WORK_TOOLSMITH;
+                    case BAKER,COOK->net.minecraft.sounds.SoundEvents.VILLAGER_WORK_BUTCHER;
+                    case RANCHER->net.minecraft.sounds.SoundEvents.VILLAGER_WORK_SHEPHERD;
+                    case TEACHER,CLERK->net.minecraft.sounds.SoundEvents.VILLAGER_WORK_LIBRARIAN;
+                    case MERCHANT,BANKER->net.minecraft.sounds.SoundEvents.VILLAGER_TRADE;
+                    default->net.minecraft.sounds.SoundEvents.VILLAGER_AMBIENT;
+                };
+                l.playSound(null,v.blockPosition(),sound,net.minecraft.sounds.SoundSource.NEUTRAL,.5f,1f);
+            }
             if(Settings.FX.get()){
                 Item icon=switch(p.job){
                     case LOGGER -> Items.WOODEN_AXE;

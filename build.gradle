@@ -2,7 +2,7 @@ plugins {
     id 'java-library'
     id 'net.neoforged.moddev' version '2.0.152'
 }
-version = '0.1.1'
+version = '0.1.2'
 group = 'dev.hrrmcraft'
 base.archivesName = 'hrrmcraft'
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
@@ -10,7 +10,7 @@ repositories { mavenCentral() }
 neoForge {
     version = '21.11.48'
     runs {
-        client { client() }
+        client { client(); if(project.hasProperty('dialogueQA')) systemProperty 'hrrmcraft.qaDialogue','true'; if(project.hasProperty('dialogueLocalQA')) systemProperty 'hrrmcraft.qaLocal','true'; if(project.hasProperty('dialogueHallQA')) systemProperty 'hrrmcraft.qaHall','true'; if(project.hasProperty('guideQA')) systemProperty 'hrrmcraft.qaGuide','true' }
         server { server(); programArgument '--nogui' }
         gameTestServer { type = 'gameTestServer'; systemProperty 'neoforge.enabledGameTestNamespaces', 'hrrmcraft' }
     }
@@ -18,6 +18,7 @@ neoForge {
 }
 dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testImplementation 'com.google.code.gson:gson:2.13.2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
 }
 test { useJUnitPlatform() }

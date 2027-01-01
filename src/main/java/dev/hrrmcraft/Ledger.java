@@ -34,6 +34,8 @@ final class Ledger extends SavedData {
     final State state;
     final Map<UUID,Town> index=new HashMap<>();
     final Map<UUID,Menu.Link> links=new HashMap<>();
+    final Map<UUID,QuestGuide.State> guideViews=new HashMap<>();
+    final Map<UUID,Dialogue.Session> conversations=new HashMap<>();
     int cursor;
     Ledger(){this(new State());}
     Ledger(State s){
